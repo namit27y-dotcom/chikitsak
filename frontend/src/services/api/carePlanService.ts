@@ -162,15 +162,24 @@ export interface BackendAnalysisResponse {
 }
 
 function inferPeriod(adminTime: string, frequency: string): { period: DosePeriod; time: string } {
-  const combined = `${adminTime} ${frequency}`.toLowerCase();
-  if (combined.includes('night') || combined.includes('bed') || combined.includes('pm') || combined.includes('रात')) {
-    if (!combined.includes('morning') && !combined.includes('सुबह')) {
-      return { period: 'Night', time: adminTime || '9:00 PM' };
-    }
-  }
-  if (combined.includes('afternoon') || combined.includes('lunch') || combined.includes('दोपहर')) {
-    return { period: 'Afternoon', time: adminTime || '2:00 PM' };
-  }
+  const timeText = (adminTime || '').toLowerCase();
+  const combined = `${timeText} ${(frequency || '').toLowerCase()}`;
+  const has = (re: RegExp) => re.test(combined);
+
+  // Explicit words win over clock-time guessing. Whole-word matching avoids false hits
+  // (e.g. "pm" inside another word) that previously pushed morning doses into "Night".
+  const morning = has(/\b(morning|breakfast|am|a\.m\.)\b/) || combined.includes('सुबह');
+  const afternoon = has(/\b(afternoon|lunch|noon)\b/) || combined.includes('दोपहर');
+  const night =
+    has(/\b(night|bed|bedtime|evening|dinner|pm|p\.m\.)\b/) ||
+    combined.includes('रात') ||
+    combined.includes('शाम');
+
+  // A dose that mentions both morning and night (e.g. "8 AM and 8 PM") starts the day in the morning;
+  // the dashboard lists each medicine once, and the full timing is kept in timingNote.
+  if (morning) return { period: 'Morning', time: adminTime || '8:00 AM' };
+  if (afternoon) return { period: 'Afternoon', time: adminTime || '2:00 PM' };
+  if (night) return { period: 'Night', time: adminTime || '9:00 PM' };
   return { period: 'Morning', time: adminTime || '8:00 AM' };
 }
 
@@ -214,7 +223,6 @@ export function mapBackendMedication(m: BackendMedication, index = 0): MedicineI
 export function mapBackendCarePlan(bp: BackendCarePlan): CarePlan {
   const diagnosisText =
     bp.diagnosis.length > 0 ? bp.diagnosis.join(', ') : 'Refer to discharge summary';
-  const isHindi = bp.output_language.toLowerCase() === 'hindi';
 
   return {
     id: `cp-${bp.id}`,
@@ -239,7 +247,7 @@ export function mapBackendCarePlan(bp: BackendCarePlan): CarePlan {
     originalDischargeNote:
       bp.original_excerpt || 'Extracted discharge text stored on backend.',
     simplifiedSummary: bp.patient_summary,
-    simplifiedSummaryHindi: isHindi ? bp.patient_summary : bp.patient_summary,
+    simplifiedSummaryHindi: bp.patient_summary,
     simpleInstructions:
       bp.care_instructions.length > 0
         ? bp.care_instructions
@@ -257,7 +265,8 @@ export function mapBackendCarePlan(bp: BackendCarePlan): CarePlan {
       titleHindi: w,
       description: w,
       descriptionHindi: w,
-      severity: idx === 0 ? 'urgent' : 'monitor',
+      // Red-flag symptoms from a discharge summary are never downgraded to "monitor".
+      severity: 'urgent',
       action: 'Seek prompt medical attention or call your doctor/108 if this occurs.',
       actionHindi: 'यह लक्षण दिखने पर तुरंत डॉक्टर से संपर्क करें या 108 पर कॉल करें।',
     })),

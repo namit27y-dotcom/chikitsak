@@ -89,3 +89,34 @@ def test_reminders_and_appointments_crud_and_user_isolation(
     # User A deletes records
     assert client.delete(f"/api/v1/reminders/{rem_id}", headers=user_a).status_code == 200
     assert client.delete(f"/api/v1/appointments/{apt_id}", headers=user_a).status_code == 200
+
+
+def test_taken_today_resets_on_new_day(client, test_db) -> None:
+    from datetime import timedelta
+
+    from app.models.care_plan import CarePlan
+    from app.models.medication import Medication
+    from app.models.user import User
+    from app.services.dose_service import today_local
+    from sqlalchemy import select
+    from tests.conftest import register_and_get_headers
+
+    headers = register_and_get_headers(client, email="reset@example.com")
+    with test_db() as db:
+        user = db.scalar(select(User).where(User.email == "reset@example.com"))
+        plan = CarePlan(user_id=user.id, title="t", output_language="English", patient_summary="s")
+        db.add(plan)
+        db.flush()
+        med = Medication(
+            user_id=user.id, care_plan_id=plan.id, medicine_name="Amlodipine",
+            taken_today=True, taken_date=today_local() - timedelta(days=1),
+        )
+        db.add(med)
+        db.commit()
+        med_id = med.id
+
+    res = client.get(f"/api/v1/medications/{med_id}", headers=headers)
+    assert res.json()["taken_today"] is False  # yesterday's tick was reset
+
+    client.patch(f"/api/v1/medications/{med_id}", headers=headers, json={"taken_today": True})
+    assert client.get(f"/api/v1/medications/{med_id}", headers=headers).json()["taken_today"] is True

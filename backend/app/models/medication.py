@@ -1,6 +1,8 @@
 from typing import TYPE_CHECKING, Optional
 
-from sqlalchemy import Boolean, ForeignKey, String, Text
+from datetime import date
+
+from sqlalchemy import Boolean, Date, ForeignKey, String, Text
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.db.base import Base, TimestampMixin
@@ -35,5 +37,7 @@ class Medication(Base, TimestampMixin):
     verified_against_source: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
     validation_note: Mapped[Optional[str]] = mapped_column(String(255), nullable=True)
     taken_today: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    # Local (IST) calendar day on which taken_today was last set; used to reset the flag daily.
+    taken_date: Mapped[Optional[date]] = mapped_column(Date, nullable=True)
 
     care_plan: Mapped["CarePlan"] = relationship(back_populates="medications")

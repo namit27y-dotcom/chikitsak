@@ -2,6 +2,7 @@ from fastapi import APIRouter, Depends
 from sqlalchemy.orm import Session
 
 from app.api.deps import get_current_user
+from app.core.rate_limit import auth_rate_limiter
 from app.db.session import get_db
 from app.models.user import User
 from app.schemas.auth import (
@@ -38,13 +39,18 @@ def serialize_user(user: User) -> UserResponse:
     )
 
 
-@router.post("/register", response_model=TokenResponse, status_code=201)
+@router.post(
+    "/register",
+    response_model=TokenResponse,
+    status_code=201,
+    dependencies=[Depends(auth_rate_limiter)],
+)
 def register(payload: UserRegisterRequest, db: Session = Depends(get_db)) -> TokenResponse:
     user, token = register_user(db, payload)
     return TokenResponse(access_token=token, user=serialize_user(user))
 
 
-@router.post("/login", response_model=TokenResponse)
+@router.post("/login", response_model=TokenResponse, dependencies=[Depends(auth_rate_limiter)])
 def login(payload: UserLoginRequest, db: Session = Depends(get_db)) -> TokenResponse:
     user, token = authenticate_user(db, payload)
     return TokenResponse(access_token=token, user=serialize_user(user))

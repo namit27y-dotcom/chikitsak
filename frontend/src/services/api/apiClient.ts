@@ -3,7 +3,21 @@
  * JWT bearer tokens are kept strictly in JavaScript memory (never localStorage/sessionStorage).
  */
 
-let inMemoryAccessToken: string | null = null;
+const TOKEN_STORAGE_KEY = 'chikitsak.session';
+
+function readStoredToken(): string | null {
+  try {
+    return window.sessionStorage.getItem(TOKEN_STORAGE_KEY);
+  } catch {
+    return null;
+  }
+}
+
+// Kept in memory and mirrored to sessionStorage (cleared when the tab closes) so a page refresh
+// does not log the patient out. Never written to localStorage.
+let inMemoryAccessToken: string | null = readStoredToken();
+
+const REQUEST_TIMEOUT_MS = 120_000;
 
 export class ApiError extends Error {
   status: number;
@@ -46,6 +60,12 @@ export function getAuthToken(): string | null {
 
 export function setAuthToken(token: string | null): void {
   inMemoryAccessToken = token;
+  try {
+    if (token) window.sessionStorage.setItem(TOKEN_STORAGE_KEY, token);
+    else window.sessionStorage.removeItem(TOKEN_STORAGE_KEY);
+  } catch {
+    // storage unavailable (private mode); session simply will not survive a refresh
+  }
 }
 
 export async function apiRequest<T>(
@@ -73,19 +93,32 @@ export async function apiRequest<T>(
     headers.set('Authorization', `Bearer ${inMemoryAccessToken}`);
   }
 
+  // AI analysis can be slow, but a hung request must never leave the UI spinning forever.
+  const controller = new AbortController();
+  const timeoutId = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
+  if (options.signal) {
+    options.signal.addEventListener('abort', () => controller.abort(), { once: true });
+  }
+
   let response: Response;
   try {
     response = await fetch(url, {
       ...options,
       headers,
+      signal: controller.signal,
     });
-  } catch {
+  } catch (err) {
+    const timedOut = err instanceof DOMException && err.name === 'AbortError';
     throw new ApiError(
-      'Unable to reach the CHIKITSAK FastAPI backend server.',
+      timedOut
+        ? 'The server took too long to respond. Please try again.'
+        : 'Unable to reach the CHIKITSAK FastAPI backend server.',
       0,
-      'network_error',
+      timedOut ? 'request_timeout' : 'network_error',
       true
     );
+  } finally {
+    clearTimeout(timeoutId);
   }
 
   const contentType = response.headers.get('content-type') || '';
@@ -93,6 +126,9 @@ export async function apiRequest<T>(
   const payload = isJson ? await response.json().catch(() => null) : null;
 
   if (!response.ok) {
+    if (response.status === 401 && inMemoryAccessToken && !path.startsWith('/auth/login')) {
+      setAuthToken(null); // expired/invalid token: drop it so the UI can ask to sign in again
+    }
     const detail =
       (payload && typeof payload.detail === 'string' && payload.detail) ||
       `Request failed with status ${response.status}.`;

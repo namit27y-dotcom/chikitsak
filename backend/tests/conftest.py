@@ -21,6 +21,15 @@ import app.db.session as db_session_module  # noqa: E402
 from app.main import app  # noqa: E402
 
 
+@pytest.fixture(autouse=True)
+def _reset_rate_limiter():
+    from app.core.rate_limit import auth_rate_limiter
+
+    auth_rate_limiter.reset()
+    yield
+    auth_rate_limiter.reset()
+
+
 @pytest.fixture()
 def test_db(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     upload_dir = tmp_path / "uploads"

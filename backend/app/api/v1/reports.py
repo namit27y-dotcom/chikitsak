@@ -1,4 +1,7 @@
+from pathlib import Path
+
 from fastapi import APIRouter, Depends, File, Form, UploadFile
+from fastapi.concurrency import run_in_threadpool
 from sqlalchemy import select
 from sqlalchemy.orm import Session, selectinload
 
@@ -44,7 +47,8 @@ async def extract_report_only(
 ) -> DischargeReportResponse:
     """Upload PDF/image and extract text independently without calling Gemini AI."""
     raw_bytes = await file.read()
-    report = upload_and_extract_discharge_report(
+    report = await run_in_threadpool(
+        upload_and_extract_discharge_report,
         db=db,
         user=current_user,
         filename=file.filename,
@@ -99,7 +103,8 @@ async def upload_report(
     db: Session = Depends(get_db),
 ) -> DischargeReportResponse:
     raw_bytes = await file.read()
-    report = process_discharge_report_upload(
+    report = await run_in_threadpool(
+        process_discharge_report_upload,
         db=db,
         user=current_user,
         filename=file.filename,
@@ -147,6 +152,32 @@ def get_report(
     if report is None:
         raise AppError("Discharge report not found.", status_code=404, code="report_not_found")
     return _serialize_report(report)
+
+
+@router.delete("/{report_id}")
+def delete_report(
+    report_id: int,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> dict[str, str | int]:
+    """Delete a report, its care plan (cascade) and the stored original file (privacy)."""
+    report = db.scalar(
+        select(DischargeReport).where(
+            DischargeReport.id == report_id,
+            DischargeReport.user_id == current_user.id,
+        )
+    )
+    if report is None:
+        raise AppError("Discharge report not found.", status_code=404, code="report_not_found")
+    stored_path = Path(report.storage_path) if report.storage_path else None
+    db.delete(report)
+    db.commit()
+    if stored_path is not None:
+        try:
+            stored_path.unlink(missing_ok=True)
+        except OSError:
+            pass
+    return {"detail": "Discharge report deleted successfully.", "id": report_id}
 
 
 @router.get("/{report_id}/status", response_model=ReportStatusResponse)

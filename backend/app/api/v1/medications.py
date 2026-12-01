@@ -8,6 +8,7 @@ from app.db.session import get_db
 from app.models.care_plan import CarePlan
 from app.models.medication import Medication
 from app.models.user import User
+from app.services.dose_service import today_local
 from app.schemas.medication import (
     MedicationCreateRequest,
     MedicationResponse,
@@ -99,6 +100,7 @@ def update_medication(
         raise AppError("Medication not found.", status_code=404, code="medication_not_found")
 
     med.taken_today = payload.taken_today
+    med.taken_date = today_local() if payload.taken_today else None
     db.commit()
     db.refresh(med)
     return MedicationResponse.model_validate(med)

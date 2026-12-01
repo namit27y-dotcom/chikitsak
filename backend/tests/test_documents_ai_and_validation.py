@@ -448,3 +448,55 @@ def test_duplicate_care_plan_uniqueness_constraint(test_db) -> None:
         db.rollback()
         plans = db.scalars(select(CarePlan).where(CarePlan.discharge_report_id == report.id)).all()
         assert len(plans) == 1
+
+
+def test_validation_uses_whole_number_matching() -> None:
+    """'5 mg' must not be 'verified' just because the source says '500 mg' or '2.5 mg'."""
+    source = (
+        "Discharge Summary: Diagnosis Infection. "
+        "Tab Paracetamol 500mg thrice daily for 5 days. Tab Folic acid 2.5mg once daily. "
+        "Follow-up on 18 Dec 2025."
+    )
+    plan = GeminiCarePlanPayload(
+        patient_summary="Take medicines.",
+        diagnosis=["Infection"],
+        medications=[
+            GeminiMedicationSchema(medicine_name="Paracetamol", dosage="5mg", frequency="Thrice daily"),
+            GeminiMedicationSchema(medicine_name="Folic acid", dosage="5mg", frequency="Once daily"),
+            GeminiMedicationSchema(medicine_name="Paracetamol", dosage="500mg", frequency="Thrice daily"),
+        ],
+        follow_up=GeminiFollowUpSchema(date="8 Dec 2025", instructions="OPD"),
+    )
+    result = validate_care_plan_against_source(source, plan)
+    assert result.validation_status == NEEDS_REVIEW_STATUS
+    assert result.medication_results[0].verified is False
+    assert result.medication_results[1].verified is False
+    assert result.medication_results[2].verified is True
+    assert any("8 Dec 2025" in note for note in result.validation_notes)
+
+
+def test_auth_rate_limit_blocks_bruteforce(client: TestClient) -> None:
+    last = None
+    for _ in range(25):
+        last = client.post(
+            "/api/v1/auth/login",
+            json={"email": "nobody@example.com", "password": "wrong-password"},
+        )
+    assert last is not None and last.status_code == 429
+    assert last.json()["code"] == "rate_limited"
+
+
+def test_delete_report_removes_file_and_care_plan(client: TestClient) -> None:
+    headers = register_and_get_headers(client)
+    pdf = _make_pdf_bytes(
+        "Discharge Summary: Diagnosis Hypertension. Tab Amlodipine 5mg once daily for 30 days."
+    )
+    res = client.post(
+        "/api/v1/reports/extract",
+        headers=headers,
+        files={"file": ("d.pdf", pdf, "application/pdf")},
+    )
+    assert res.status_code == 201
+    report_id = res.json()["id"]
+    assert client.delete(f"/api/v1/reports/{report_id}", headers=headers).status_code == 200
+    assert client.get(f"/api/v1/reports/{report_id}", headers=headers).status_code == 404

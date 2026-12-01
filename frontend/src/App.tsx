@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import {
   INITIAL_APPOINTMENTS,
   INITIAL_CARE_PLANS,
@@ -30,6 +30,7 @@ import {
   medicationsApi,
   remindersApi,
 } from './services/api/carePlanService';
+import { getAuthToken } from './services/api/apiClient';
 import { AuthModal } from './components/AuthModal';
 import { Sidebar } from './components/Sidebar';
 import { TopBar } from './components/TopBar';
@@ -142,6 +143,24 @@ export default function App() {
       // Keep current state if transient overview refresh fails
     }
   };
+
+  // Restore a signed-in session after a page refresh.
+  useEffect(() => {
+    if (!getAuthToken()) return;
+    let cancelled = false;
+    authApi
+      .me()
+      .then((user) => {
+        if (!cancelled) void handleAuthSuccess(user);
+      })
+      .catch(() => {
+        // token invalid/expired; apiClient already cleared it
+      });
+    return () => {
+      cancelled = true;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   const handleOpenAuth = (
     mode: 'login' | 'register' = 'login',

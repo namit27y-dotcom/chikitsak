@@ -17,6 +17,9 @@ ALLOWED_MIME_TYPES = {
     "image/jpeg",
     "image/png",
 }
+MAX_PDF_PAGES = 30
+MAX_IMAGE_PIXELS = 40_000_000  # guards against decompression-bomb images
+Image.MAX_IMAGE_PIXELS = MAX_IMAGE_PIXELS
 
 
 def validate_and_read_upload(
@@ -58,6 +61,12 @@ def validate_and_read_upload(
     else:
         try:
             with Image.open(io.BytesIO(raw_bytes)) as img:
+                if img.width * img.height > MAX_IMAGE_PIXELS:
+                    raise AppError(
+                        "Image resolution is too large. Please upload a smaller photo.",
+                        status_code=400,
+                        code="image_too_large",
+                    )
                 img.verify()
                 fmt = (img.format or "").upper()
                 if fmt not in {"JPEG", "PNG"}:
@@ -76,10 +85,7 @@ def validate_and_read_upload(
                 code="corrupted_image",
             )
 
-    if content_type and content_type not in ALLOWED_MIME_TYPES and content_type != "application/octet-stream":
-        # Magic bytes already passed, keep detected_mime authoritative
-        pass
-
+    # The client-supplied content_type is never trusted; detected_mime (from file content) wins.
     file_hash = hashlib.sha256(raw_bytes).hexdigest()
     return ext, detected_mime, file_hash
 
@@ -149,6 +155,12 @@ def extract_text_from_document(file_path: Path, mime_type: str) -> Tuple[str, st
                     "Password-protected PDFs are not supported. Please upload an unlocked PDF.",
                     status_code=422,
                     code="encrypted_pdf",
+                )
+            if doc.page_count > MAX_PDF_PAGES:
+                raise AppError(
+                    f"PDF has too many pages (max {MAX_PDF_PAGES}). Please upload only the discharge summary pages.",
+                    status_code=422,
+                    code="pdf_too_many_pages",
                 )
             for page in doc:
                 page_text = (page.get_text("text") or "").strip()

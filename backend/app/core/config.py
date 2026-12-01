@@ -3,7 +3,7 @@ import secrets
 from pathlib import Path
 from typing import List
 
-from pydantic import field_validator
+from pydantic import field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -40,6 +40,22 @@ class Settings(BaseSettings):
         if not value or value.startswith("CHANGE_ME"):
             return secrets.token_urlsafe(32)
         return value
+
+    @property
+    def is_production(self) -> bool:
+        return self.APP_ENV.strip().lower() in {"production", "prod"}
+
+    @model_validator(mode="after")
+    def enforce_production_safety(self) -> "Settings":
+        if self.is_production:
+            if "JWT_SECRET_KEY" not in self.model_fields_set:
+                raise ValueError(
+                    "JWT_SECRET_KEY must be set explicitly in production "
+                    "(an ephemeral secret would invalidate sessions on every restart/worker)."
+                )
+            if len(self.JWT_SECRET_KEY) < 32:
+                raise ValueError("JWT_SECRET_KEY must be at least 32 characters in production.")
+        return self
 
     @property
     def max_upload_bytes(self) -> int:

@@ -8,6 +8,7 @@ from app.core.exceptions import AppError
 from app.core.security import decode_access_token
 from app.db.session import get_db
 from app.models.user import User
+from app.services.dose_service import reset_stale_doses
 
 bearer_scheme = HTTPBearer(auto_error=False)
 
@@ -51,4 +52,5 @@ def get_current_user(
             status_code=403,
             code="inactive_user",
         )
+    reset_stale_doses(db, user.id)
     return user
